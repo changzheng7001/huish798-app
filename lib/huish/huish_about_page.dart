@@ -114,13 +114,14 @@ class HuishAboutPage extends ConsumerWidget {
                 const SizedBox(height: 16),
                 _sectionCard(
                   children: [
-                    _sectionTitle('近期更新（v20–v29）'),
+                    _sectionTitle('近期更新（v20–v32）'),
                     const SizedBox(height: 10),
                     const _BodyText(
-                      '1. 登录：官方在登录接口加强了客户端签名校验，第三方手机号＋短信'
-                      '验证码登录会被拦截（提示「请升级最新版应用」或「验签失败」）。'
-                      'v23 起新增「Token 登录」入口：在官方 App 登录后取出 token，'
-                      '粘贴到登录页即可。token 与官方登录态绑定，请勿外传。',
+                      '1. 登录：官方给登录接口加了客户端签名校验，缺签名时会伪装成'
+                      '「请升级最新版应用」。v32 起按上游开源实现补齐了签名算法与'
+                      '验证码会话（cookie），手机号＋短信验证码可直接登录；盐值若被'
+                      '官方更换会提示「验签失败」，此时改用 v23 起提供的「Token 登录」'
+                      '（粘贴官方 App 已登录的 token）即可。',
                     ),
                     const _BodyText(
                       '2. 界面：已移除全部横屏适配，应用固定竖屏，旋转手机不会再出现'

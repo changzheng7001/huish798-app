@@ -116,7 +116,12 @@ class HuishAuthNotifier extends Notifier<HuishAuthState> {
   /// 把服务端的通用失败码翻译成用户能看懂的话。
   String _describeLoginFailure(HuishApiResponse resp) {
     final reason = resp.msg.trim();
-    if (reason.contains('请升级') || reason.contains('验签')) {
+    // 「请升级」是服务端对「缺客户端签名」的伪装文案；
+    // 「验签失败」说明签名算法/盐值与当前官方版本不一致。
+    if (reason.contains('验签')) {
+      return '签名校验未通过（盐值可能已随官方更新失效），请改用「Token 登录」';
+    }
+    if (reason.contains('请升级')) {
       return '官方已限制第三方客户端登录（需官方签名），请改用「Token 登录」';
     }
     return reason.isNotEmpty

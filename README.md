@@ -84,9 +84,16 @@ flutter build apk --release --target-platform android-arm64
 
 - 服务的直接提供方为**长沙云多啦科技有限公司**（英文品牌 CLOUDORA，App 开发者名为 Changsha Cloudora Information Technology Co.,Ltd；CLOUDORA / ilife 为同源的一卡通平台技术体系），数据接口为 `i.ilife798.com`。
 - 应用通过公开接口协议与饮水服务交互。
-- **登录方式（2026-11 起的变化）**：官方在 `/api/v1/acc/login` 增加了**客户端签名校验**（`sign`，盐值未公开、只存在于官方 APK 内），第三方用手机号 + 短信验证码登录会被拒绝，返回「请升级最新版应用」或「验签失败」。实测调版本号（8.2.9 / 3.1.10 / 2.0.14）都不再是门槛。
-- 因此 **v23 起提供「Token 登录」**：先在官方 App 登录，再读取本机存储里的 token（`/data/data/com.cloudora.android/shared_prefs/com.cloudora.android_preferences.xml` → `loginData` → `al.token`），到登录页点「官方登录被拦截？改用 Token 登录」粘贴即可。除登录外的接口只校验 `Authorization`，token 有效时设备列表、取水、账单均正常。
-- token 与官方 App 的登录会话绑定：官方 App 退出登录后需重新获取；它等同于账号的完整访问权，请勿外传。
+- **登录方式（2026-11 起的变化）**：官方在 `/api/v1/acc/login` 增加了**客户端签名校验**。缺 `sign` 时返回「请升级最新版应用」（伪装成版本过旧），`sign` 不匹配时返回「验签失败」。实测调版本号（8.2.9 / 3.1.10 / 2.0.14）都不是门槛。
+- 签名协议（v32 起对齐上游 [Ncepu-Assistant 的 `docs/huish-login-sign.md`](https://github.com/YechoY/Ncepu-Assistant/blob/main/docs/huish-login-sign.md)）：
+  - `sign = md5("authCode=" + 短信验证码 + "&un=" + 手机号 + 盐值)`，小写 32 位十六进制；
+  - `sign` 放在**URL 查询串**上，请求体只发 `{un, authCode}`；
+  - 验证码 → 短信 → 登录 是一条 cookie 会话，登录请求需带上前面拿到的 cookie；
+  - 版本头是「协议标识」，与官方 versionName 无关，设备控制通道固定 `ApplicationType: 1,1` + `VersionCode: 3.1.9` + `user-agent: Android_ilife798_3.1.9`。
+- 盐值随官方客户端更新可能更换，且我们无法在不消耗真实短信的情况下验证其有效性；一旦手机号登录返回「验签失败」，说明盐值失效。
+- 因此 **v23 起保留「Token 登录」作为兜底**：先在官方 App 登录，再读取本机存储里的 token（`/data/data/com.cloudora.android/shared_prefs/com.cloudora.android_preferences.xml` → `loginData` → `al.token`），到登录页点「官方登录被拦截？改用 Token 登录」粘贴即可。除登录与 `/acc/stat` 外的业务接口只校验 `Authorization`，token 有效时设备列表、取水、账单均正常。
+- token 与官方 App 的登录会话绑定，实测有效期约三周，过期后重新获取即可；它等同于账号的完整访问权，请勿外传。
+- 登录后账户、账单、设备信息仅存储在本地，不会上传至任何第三方服务器。
 - 登录后账户、账单、设备信息仅存储在本地，不会上传至任何第三方服务器。
 
 ## 📖 参考项目
@@ -174,6 +181,8 @@ flutter build apk --release --target-platform android-arm64
 | 11-10 13:44 | — | 详情页转圈同样保持到服务端状态确认，两处启停防连点逻辑完全一致 → **v29** |
 | 11-10 18:55 | — | README 与关于页同步 v20~v29 全部更新（新增 Token 登录说明、固定竖屏、卡片取水按钮与防连点），关于页新增「近期更新」区 → **v30** |
 | 11-10 21:53 | — | 修复「未同意免责声明」页一键放行：点「重新阅读并同意」先打开完整免责声明正文，阅读后点「同意」才恢复可用 → **v31** |
+| 12-01 23:30 | — | 旧 token 过期（约三周有效期），改用官方 App 重新登录后的新 token；确认仅登录接口验签、其余只认 Authorization |
+| 12-02 14:30 | — | 对齐上游 Ncepu-Assistant 的登录签名实现：补 `sign`、验证码 chain cookie、版本头改 3.1.9；手机号登录恢复可用，Token 登录保留兜底 → **v32** |
 
 ## 🚧 未达成功能
 

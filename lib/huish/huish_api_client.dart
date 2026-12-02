@@ -40,6 +40,9 @@ class HuishApiClient {
   String? _uid;
   String? _eid;
 
+  // 登录链路的 cookie 会话（验证码 → 短信 → 登录）。
+  final Map<String, String> _cookies = {};
+
   HuishApiClient() {
     _client = LoggingHttpClient(_createPinnedClient());
   }
@@ -62,14 +65,21 @@ class HuishApiClient {
     return IOClient(httpClient);
   }
 
-  // 版本号对齐官方客户端最新版 3.1.10（小米商店 2026-10-21 上架）。
-  // 2026-11 起服务端在 /acc/login 上强制校验官方客户端签名（sign，盐值未公开），
-  // 版本号不再是门槛；改用 Token 登录后，其余接口只校验 Authorization。
-  // UA + VersionCode 必须配套：Android_ilife798_<版本>。
+  // 版本头是「协议标识」，与官方 App 的 versionName（3.1.10）无关：
+  // 设备控制通道固定 ApplicationType=1,1 + VersionCode=3.1.9。
+  // UA + VersionCode 必须配套：Android_ilife798_<同一个值>。
+  // 对齐上游 Ncepu-Assistant（docs/huish-login-sign.md）。
+  static const String _versionName = '3.1.9';
+  static const String _versionCode = '3.1.9';
+
+  // /acc/login 的客户端签名盐值（对齐上游文档）。
+  // 官方会随客户端更新更换，失效时表现为「验签失败」；此时改走 Token 登录。
+  static const String _signSalt = 'AbCdEfGhIjKlMnOpQrStUvWxYz12345';
+
   Map<String, String> get _baseHeaders => {
     'ApplicationType': '1,1',
-    'VersionCode': '3.1.10',
-    'user-agent': 'Android_ilife798_3.1.10',
+    'VersionCode': _versionCode,
+    'user-agent': 'Android_ilife798_$_versionName',
     'Accept-Language': 'zh-Hans-CN;q=1',
   };
 
@@ -77,7 +87,26 @@ class HuishApiClient {
     final h = <String, String>{..._baseHeaders};
     final t = _token;
     if (t != null) h['Authorization'] = t;
+    // 验证码 → 短信 → 登录 是一条 cookie 会话，缺了 login 会被判失败。
+    if (_cookies.isNotEmpty) {
+      h['cookie'] = _cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+    }
     return h;
+  }
+
+  /// 从响应头 set-cookie 提取 cookie（名=值），供登录链路串会话。
+  void _saveCookies(http.Response resp) {
+    final raw = resp.headers['set-cookie'];
+    if (raw == null || raw.isEmpty) return;
+    for (final part in raw.split(',')) {
+      final seg = part.trim();
+      final idx = seg.indexOf(';');
+      final nv = (idx >= 0 ? seg.substring(0, idx) : seg).trim();
+      final eq = nv.indexOf('=');
+      if (eq > 0) {
+        _cookies[nv.substring(0, eq).trim()] = nv.substring(eq + 1).trim();
+      }
+    }
   }
 
   Future<void> _persistToken([String? phone]) async {
@@ -132,13 +161,9 @@ class HuishApiClient {
     final s = _randS();
     final r = DateTime.now().millisecondsSinceEpoch;
     final url = Uri.parse('$_baseUrl/api/v1/captcha/?s=$s&r=$r');
-    final resp = await _client.get(
-      url,
-      headers: {
-        'User-Agent':
-            'Dalvik/2.1.0 (Linux; U; Android 16; PHP110 Build/BP2A.250605.015)',
-      },
-    );
+    final resp = await _client.get(url, headers: _baseHeaders);
+    // 验证码可能下发 cookie，参与 captcha → sms → login 的会话关联。
+    _saveCookies(resp);
     return HuishCaptchaResult(
       s: s,
       r: r,
@@ -161,13 +186,20 @@ class HuishApiClient {
     );
   }
 
+  /// 登录签名：md5("authCode=" + 短信码 + "&un=" + 手机号 + 盐)，放在 URL 查询串上。
+  String _loginSign(String phone, String smsCode) {
+    final raw = 'authCode=$smsCode&un=$phone$_signSalt';
+    return crypto.md5.convert(utf8.encode(raw)).toString();
+  }
+
   Future<HuishApiResponse> login({
     required String phone,
     required String smsCode,
   }) async {
     final resp = await _post(
       '/api/v1/acc/login',
-      data: {'openCode': '', 'un': phone, 'authCode': smsCode, 'cid': ''},
+      data: {'un': phone, 'authCode': smsCode},
+      query: {'sign': _loginSign(phone, smsCode)},
     );
     final json = jsonDecode(resp.body) as Map<String, dynamic>;
     final result = HuishApiResponse.fromJson(json);
@@ -361,6 +393,7 @@ class HuishApiClient {
   Future<http.Response> _get(String path) async {
     final url = Uri.parse('$_baseUrl$path');
     final resp = await _client.get(url, headers: _authHeaders);
+    _saveCookies(resp);
     _logBizResponse(path, resp);
     return resp;
   }
@@ -368,8 +401,19 @@ class HuishApiClient {
   Future<http.Response> _post(
     String path, {
     required Map<String, dynamic> data,
+    Map<String, String>? query,
   }) async {
-    final url = Uri.parse('$_baseUrl$path');
+    var urlStr = '$_baseUrl$path';
+    if (query != null && query.isNotEmpty) {
+      final qs = query.entries
+          .map(
+            (e) =>
+                '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+          )
+          .join('&');
+      urlStr = '$urlStr?$qs';
+    }
+    final url = Uri.parse(urlStr);
     final resp = await _client.post(
       url,
       headers: {
@@ -378,6 +422,7 @@ class HuishApiClient {
       },
       body: jsonEncode(data),
     );
+    _saveCookies(resp);
     _logBizResponse(path, resp);
     return resp;
   }
